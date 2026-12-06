@@ -1,0 +1,468 @@
+"use client";
+
+import { useCallback, useMemo, useState } from "react";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  formatEther,
+  type Address,
+} from "viem";
+import {
+  useAccount,
+  useConnect,
+  useDisconnect,
+  usePublicClient,
+  useReadContracts,
+  useSwitchChain,
+  useWaitForTransactionReceipt,
+  useWriteContract,
+} from "wagmi";
+import { chatMintAbi } from "@/lib/chatmint-abi";
+import { activeChain, getContractAddress } from "@/lib/wagmi";
+
+interface GeneratedAsset {
+  tokenURI: string;
+  imageCID: string;
+  metadataCID: string;
+  previewUrl: string;
+}
+
+type WorkflowStage =
+  | "idle"
+  | "generating"
+  | "ready"
+  | "verifying_chain"
+  | "awaiting_wallet"
+  | "confirming"
+  | "minted";
+
+function formatContractError(err: unknown): string {
+  if (err instanceof BaseError) {
+    const revertError = err.walk((e) => e instanceof ContractFunctionRevertedError);
+    if (revertError instanceof ContractFunctionRevertedError) {
+      const errorName = revertError.data?.errorName;
+      switch (errorName) {
+        case "EnforcedPause":
+          return "合约当前已暂停铸造，请稍后再试。";
+        case "MaxSupplyReached":
+          return "已达到全局最大供应量，无法继续铸造。";
+        case "WalletMintLimitReached":
+          return "当前地址已达到单地址累计铸造上限。";
+        case "TokenURIAlreadyUsed":
+          return "该作品 tokenURI 已被铸造，请重新生成作品。";
+        case "IncorrectPayment":
+          return "支付金额与链上最新铸造价格不一致，已拦截交易。";
+        default:
+          return `合约执行拒绝：${errorName || revertError.shortMessage}`;
+      }
+    }
+    return err.shortMessage || err.message;
+  }
+  return err instanceof Error ? err.message : "未知错误，请重试";
+}
+
+export function ChatMintWorkbench() {
+  const contractAddress = useMemo(() => getContractAddress(), []);
+  const { address, isConnected, chainId } = useAccount();
+  const { connect, connectors, isPending: isConnecting } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { switchChain } = useSwitchChain();
+  const publicClient = usePublicClient({ chainId: activeChain.id });
+  const { writeContractAsync } = useWriteContract();
+
+  const [prompt, setPrompt] = useState("");
+  const [nftName, setNftName] = useState("");
+  const [stage, setStage] = useState<WorkflowStage>("idle");
+  const [asset, setAsset] = useState<GeneratedAsset | null>(null);
+  const [txHash, setTxHash] = useState<`0x${string}` | undefined>(undefined);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const contractBase = contractAddress
+    ? ({ address: contractAddress, abi: chatMintAbi, chainId: activeChain.id } as const)
+    : null;
+
+  const { data: globalReads, refetch: refetchGlobal } = useReadContracts({
+    contracts: contractBase
+      ? [
+          { ...contractBase, functionName: "totalSupply" },
+          { ...contractBase, functionName: "MAX_SUPPLY" },
+          { ...contractBase, functionName: "paused" },
+          { ...contractBase, functionName: "mintPrice" },
+          { ...contractBase, functionName: "maxPerWallet" },
+          { ...contractBase, functionName: "freeMintPerWallet" },
+        ]
+      : [],
+    query: { enabled: Boolean(contractBase) },
+  });
+
+  const { data: userReads, refetch: refetchUser } = useReadContracts({
+    contracts:
+      contractBase && address
+        ? [
+            { ...contractBase, functionName: "mintedCount", args: [address] },
+            { ...contractBase, functionName: "remainingMints", args: [address] },
+            { ...contractBase, functionName: "mintCostFor", args: [address] },
+          ]
+        : [],
+    query: { enabled: Boolean(contractBase && address) },
+  });
+
+  const { isLoading: isConfirming, isSuccess: isConfirmed } = useWaitForTransactionReceipt({
+    hash: txHash,
+    chainId: activeChain.id,
+  });
+
+  const totalSupply = globalReads?.[0]?.result as bigint | undefined;
+  const maxSupply = globalReads?.[1]?.result as bigint | undefined;
+  const isPaused = globalReads?.[2]?.result as boolean | undefined;
+  const baseMintPrice = globalReads?.[3]?.result as bigint | undefined;
+  const maxPerWallet = globalReads?.[4]?.result as bigint | undefined;
+  const freeMintPerWallet = globalReads?.[5]?.result as bigint | undefined;
+
+  const userMintedCount = userReads?.[0]?.result as bigint | undefined;
+  const userRemaining = userReads?.[1]?.result as bigint | undefined;
+  const displayedMintCost = userReads?.[2]?.result as bigint | undefined;
+
+  const refreshChainState = useCallback(async () => {
+    await Promise.all([refetchGlobal(), refetchUser()]);
+  }, [refetchGlobal, refetchUser]);
+
+  const handleGenerate = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    if (!prompt.trim()) {
+      setErrorMsg("请输入 AI 生图提示词（Prompt）。");
+      return;
+    }
+
+    setStage("generating");
+    setTxHash(undefined);
+
+    try {
+      const response = await fetch("/api/generate-and-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          name: nftName.trim() || undefined,
+        }),
+      });
+
+      const data = (await response.json()) as Partial<GeneratedAsset> & { error?: string };
+      if (!response.ok || !data.tokenURI || !data.imageCID || !data.metadataCID || !data.previewUrl) {
+        throw new Error(data.error || "生图或上传 Pinata 失败");
+      }
+
+      setAsset({
+        tokenURI: data.tokenURI,
+        imageCID: data.imageCID,
+        metadataCID: data.metadataCID,
+        previewUrl: data.previewUrl,
+      });
+      setStage("ready");
+      setNoticeMsg("作品已生成并完成 IPFS 元数据固定，发起铸造前将自动核验最新链上额度与价格。");
+    } catch (err) {
+      setStage(asset ? "ready" : "idle");
+      setErrorMsg(err instanceof Error ? err.message : "生成失败，请稍后重试");
+    }
+  };
+
+  /**
+   * Mandatory pre-transaction guard:
+   * Re-fetches fresh on-chain pause status, remaining wallet/global quota, URI uniqueness,
+   * and exact mintCostFor(address) immediately before prompting the user's wallet.
+   */
+  const executeMintWithFreshGuard = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    if (!asset) {
+      setErrorMsg("请先生成并固定作品元数据。");
+      return;
+    }
+    if (!isConnected || !address) {
+      setErrorMsg("请先连接钱包。");
+      return;
+    }
+    if (chainId !== activeChain.id) {
+      switchChain({ chainId: activeChain.id });
+      setErrorMsg(`请先切换到目标网络：${activeChain.name}`);
+      return;
+    }
+    if (!contractAddress || !publicClient) {
+      setErrorMsg("未配置有效的合约地址或 RPC 客户端。");
+      return;
+    }
+
+    setStage("verifying_chain");
+
+    try {
+      const [freshPaused, freshRemaining, freshCost, uriUsed] = await publicClient.multicall({
+        allowFailure: false,
+        contracts: [
+          { address: contractAddress, abi: chatMintAbi, functionName: "paused" },
+          {
+            address: contractAddress,
+            abi: chatMintAbi,
+            functionName: "remainingMints",
+            args: [address as Address],
+          },
+          {
+            address: contractAddress,
+            abi: chatMintAbi,
+            functionName: "mintCostFor",
+            args: [address as Address],
+          },
+          {
+            address: contractAddress,
+            abi: chatMintAbi,
+            functionName: "isURIUsed",
+            args: [asset.tokenURI],
+          },
+        ],
+      });
+
+      await refreshChainState();
+
+      if (freshPaused) {
+        setStage("ready");
+        setErrorMsg("链上最新状态：合约已暂停铸造，已拦截本次交易。");
+        return;
+      }
+
+      if (freshRemaining === 0n) {
+        setStage("ready");
+        setErrorMsg("链上最新状态：已无可用铸造额度（达到单地址上限或全局最大供应量）。");
+        return;
+      }
+
+      if (uriUsed) {
+        setStage("ready");
+        setErrorMsg("链上最新状态：该 tokenURI 已被铸造，请重新生成新作品。");
+        return;
+      }
+
+      if (displayedMintCost !== undefined && freshCost !== displayedMintCost) {
+        setStage("ready");
+        setNoticeMsg(
+          `链上铸造价格已更新：由 ${formatEther(displayedMintCost)} ETH 变更为 ${formatEther(
+            freshCost
+          )} ETH。页面价格已同步，请确认最新价格后再次点击铸造。`
+        );
+        return;
+      }
+
+      const simulation = await publicClient.simulateContract({
+        address: contractAddress,
+        abi: chatMintAbi,
+        functionName: "mint",
+        args: [asset.tokenURI],
+        value: freshCost,
+        account: address,
+      });
+
+      setStage("awaiting_wallet");
+      const hash = await writeContractAsync(simulation.request);
+      setTxHash(hash);
+      setStage("confirming");
+
+      await publicClient.waitForTransactionReceipt({ hash });
+      await refreshChainState();
+
+      setStage("minted");
+      setNoticeMsg("铸造成功！NFT 已上链确认。");
+    } catch (err) {
+      setStage("ready");
+      setErrorMsg(formatContractError(err));
+    }
+  };
+
+  const wrongChain = isConnected && chainId !== activeChain.id;
+
+  return (
+    <main className="container">
+      <header className="header">
+        <div>
+          <h1>ChatMint</h1>
+          <p className="subtitle">AI 生图 · Pinata IPFS 不可变元数据 · 链上透明限购铸造</p>
+        </div>
+
+        <div className="walletBox">
+          {isConnected ? (
+            <>
+              <span className="pill">
+                {address?.slice(0, 6)}...{address?.slice(-4)}
+              </span>
+              {wrongChain && (
+                <button
+                  type="button"
+                  className="btnSecondary"
+                  onClick={() => switchChain({ chainId: activeChain.id })}
+                >
+                  切换至 {activeChain.name}
+                </button>
+              )}
+              <button type="button" className="btnSecondary" onClick={() => disconnect()}>
+                断开连接
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btnPrimary"
+              disabled={isConnecting || connectors.length === 0}
+              onClick={() => connect({ connector: connectors[0] })}
+            >
+              {isConnecting ? "连接中..." : "连接钱包"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {!contractAddress && (
+        <div className="alertWarning">
+          尚未配置 <code>NEXT_PUBLIC_CONTRACT_ADDRESS</code>，请先部署合约并填写环境变量。
+        </div>
+      )}
+
+      <section className="statsGrid">
+        <div className="statCard">
+          <span className="statLabel">总供应进度</span>
+          <strong className="statValue">
+            {totalSupply !== undefined && maxSupply !== undefined
+              ? `${totalSupply.toString()} / ${maxSupply.toString()}`
+              : "--"}
+          </strong>
+        </div>
+        <div className="statCard">
+          <span className="statLabel">合约状态</span>
+          <strong className="statValue">
+            {isPaused === undefined ? "--" : isPaused ? "已暂停" : "铸造开放中"}
+          </strong>
+        </div>
+        <div className="statCard">
+          <span className="statLabel">本次铸造应付</span>
+          <strong className="statValue">
+            {displayedMintCost === undefined
+              ? baseMintPrice !== undefined
+                ? `${formatEther(baseMintPrice)} ETH（连接后核验免费额度）`
+                : "--"
+              : displayedMintCost === 0n
+                ? "0 ETH（Free Mint 免费额度）"
+                : `${formatEther(displayedMintCost)} ETH`}
+          </strong>
+        </div>
+        <div className="statCard">
+          <span className="statLabel">当前地址剩余额度</span>
+          <strong className="statValue">
+            {userRemaining !== undefined && maxPerWallet !== undefined && userMintedCount !== undefined
+              ? `${userRemaining.toString()} 枚（已铸 ${userMintedCount.toString()} / 上限 ${maxPerWallet.toString()}，前 ${freeMintPerWallet?.toString() ?? "1"} 枚免费）`
+              : "连接钱包查看"}
+          </strong>
+        </div>
+      </section>
+
+      <section className="workspaceGrid">
+        <div className="panel">
+          <h2>1. 描述你想创作的 NFT</h2>
+          <label className="fieldLabel" htmlFor="nft-name">
+            作品名称（可选）
+          </label>
+          <input
+            id="nft-name"
+            className="input"
+            type="text"
+            placeholder="例如：Cyberpunk Lotus #01"
+            value={nftName}
+            onChange={(e) => setNftName(e.target.value)}
+            maxLength={80}
+          />
+
+          <label className="fieldLabel" htmlFor="prompt">
+            AI 提示词（Prompt）
+          </label>
+          <textarea
+            id="prompt"
+            className="textarea"
+            rows={4}
+            placeholder="例如：A neon origami crane floating above a rainy Tokyo street, volumetric lighting, ultra-detailed"
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            maxLength={1000}
+          />
+
+          <div className="actions">
+            <button
+              type="button"
+              className="btnPrimary"
+              disabled={stage === "generating" || stage === "verifying_chain" || stage === "awaiting_wallet" || stage === "confirming"}
+              onClick={handleGenerate}
+            >
+              {stage === "generating" ? "AI 生图并上传 IPFS 中..." : "生成作品并上传 Pinata"}
+            </button>
+
+            <button
+              type="button"
+              className="btnAccent"
+              disabled={
+                !asset ||
+                !isConnected ||
+                !contractAddress ||
+                stage === "generating" ||
+                stage === "verifying_chain" ||
+                stage === "awaiting_wallet" ||
+                stage === "confirming"
+              }
+              onClick={executeMintWithFreshGuard}
+            >
+              {stage === "verifying_chain"
+                ? "核验最新链上额度与价格..."
+                : stage === "awaiting_wallet"
+                  ? "请在钱包中确认签名..."
+                  : stage === "confirming" || isConfirming
+                    ? "链上交易确认中..."
+                    : "核验并铸造 NFT"}
+            </button>
+          </div>
+
+          {noticeMsg && <div className="alertInfo">{noticeMsg}</div>}
+          {errorMsg && <div className="alertError">{errorMsg}</div>}
+          {txHash && (
+            <div className="txBox">
+              交易哈希：<code>{txHash}</code>{" "}
+              {isConfirmed ? "✅ 已确认" : isConfirming ? "⏳ 确认中" : ""}
+            </div>
+          )}
+        </div>
+
+        <div className="panel previewPanel">
+          <h2>2. 预览与链上元数据</h2>
+          {asset ? (
+            <div className="previewContent">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={asset.previewUrl} alt="Generated AI NFT Preview" className="previewImg" />
+              <div className="metaList">
+                <div>
+                  <span>Image CID：</span>
+                  <code>{asset.imageCID}</code>
+                </div>
+                <div>
+                  <span>Metadata CID：</span>
+                  <code>{asset.metadataCID}</code>
+                </div>
+                <div>
+                  <span>tokenURI：</span>
+                  <code>{asset.tokenURI}</code>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="emptyPreview">生成后的作品预览与 IPFS URI 将显示在这里</div>
+          )}
+        </div>
+      </section>
+    </main>
+  );
+}

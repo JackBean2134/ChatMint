@@ -10,6 +10,9 @@ out/
 !/broadcast
 /broadcast/*/31337/
 /broadcast/**/dry-run/
+!/contracts/broadcast
+/contracts/broadcast/*/31337/
+/contracts/broadcast/**/dry-run/
 
 # Docs
 docs/
@@ -20,4 +23,11 @@ docs/
 !.env.example
 
 /lib
+/contracts/lib
+
+# Frontend build & dependencies
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
 
