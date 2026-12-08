@@ -142,7 +142,8 @@ export function ChatMintWorkbench() {
     }
 
     // 重新生成时回收上一张已固定但未铸造的图片，避免占用 Pinata 存储
-    if (asset?.imageCID) {
+
+    if (asset?.imageCID && stage !== "minted") {
       void fetch("/api/discard-artwork", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -448,7 +449,7 @@ export function ChatMintWorkbench() {
             <button
               type="button"
               className="btnPrimary"
-              disabled={stage === "generating" || stage === "verifying_chain" || stage === "awaiting_wallet" || stage === "confirming"}
+              disabled={stage === "generating" || stage === "verifying_chain" || stage === "awaiting_wallet" || stage === "confirming" || stage === "minted"}
               onClick={handleGenerate}
             >
               {stage === "generating" ? "AI 生图并上传 IPFS 中..." : "生成作品并上传 Pinata"}
