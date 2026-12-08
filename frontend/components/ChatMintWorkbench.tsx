@@ -21,13 +21,15 @@ import { chatMintAbi } from "@/lib/chatmint-abi";
 import { activeChain, getContractAddress } from "@/lib/wagmi";
 import { PromptAssistant } from "@/components/PromptAssistant";
 
-
 interface GeneratedAsset {
-  tokenURI: string;
   imageCID: string;
-  metadataCID: string;
   previewUrl: string;
+  prompt: string;
+  name: string;
+  tokenURI?: string;
+  metadataCID?: string;
 }
+
 
 type WorkflowStage =
   | "idle"
@@ -139,11 +141,21 @@ export function ChatMintWorkbench() {
       return;
     }
 
+    // 重新生成时回收上一张已固定但未铸造的图片，避免占用 Pinata 存储
+    if (asset?.imageCID) {
+      void fetch("/api/discard-artwork", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageCID: asset.imageCID }),
+      }).catch(() => undefined);
+      setAsset(null);
+    }
+
     setStage("generating");
     setTxHash(undefined);
 
     try {
-      const response = await fetch("/api/generate-and-pin", {
+      const response = await fetch("/api/generate-artwork", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -153,23 +165,24 @@ export function ChatMintWorkbench() {
       });
 
       const data = (await response.json()) as Partial<GeneratedAsset> & { error?: string };
-      if (!response.ok || !data.tokenURI || !data.imageCID || !data.metadataCID || !data.previewUrl) {
-        throw new Error(data.error || "生图或上传 Pinata 失败");
+      if (!response.ok || !data.imageCID || !data.previewUrl) {
+        throw new Error(data.error || "AI 生图或图片上传 IPFS 失败");
       }
 
       setAsset({
-        tokenURI: data.tokenURI,
         imageCID: data.imageCID,
-        metadataCID: data.metadataCID,
         previewUrl: data.previewUrl,
+        prompt: data.prompt || prompt.trim(),
+        name: data.name || nftName.trim() || `ChatMint #${Date.now()}`,
       });
       setStage("ready");
-      setNoticeMsg("作品已生成并完成 IPFS 元数据固定，发起铸造前将自动核验最新链上额度与价格。");
+      setNoticeMsg("图片已生成并完成 IPFS 固定；点击铸造时会再固定元数据 JSON 并核验链上额度。");
     } catch (err) {
-      setStage(asset ? "ready" : "idle");
+      setStage("idle");
       setErrorMsg(err instanceof Error ? err.message : "生成失败，请稍后重试");
     }
   };
+
 
   /**
    * Mandatory pre-transaction guard:
@@ -200,7 +213,33 @@ export function ChatMintWorkbench() {
 
     setStage("verifying_chain");
 
+
     try {
+      let tokenURI = asset.tokenURI;
+      if (!tokenURI) {
+        const pinResponse = await fetch("/api/pin-metadata", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageCID: asset.imageCID,
+            name: asset.name,
+            description: undefined,
+            prompt: asset.prompt,
+          }),
+        });
+        const pinData = (await pinResponse.json()) as {
+          tokenURI?: string;
+          metadataCID?: string;
+          error?: string;
+        };
+        if (!pinResponse.ok || !pinData.tokenURI) {
+          throw new Error(pinData.error || "元数据上链前固定失败，请重试");
+        }
+        tokenURI = pinData.tokenURI;
+        setAsset({ ...asset, tokenURI, metadataCID: pinData.metadataCID });
+      }
+
+
       const [freshPaused, freshRemaining, freshCost, uriUsed] = await publicClient.multicall({
         allowFailure: false,
         contracts: [
@@ -221,7 +260,7 @@ export function ChatMintWorkbench() {
             address: contractAddress,
             abi: chatMintAbi,
             functionName: "isURIUsed",
-            args: [asset.tokenURI],
+            args: [tokenURI],
           },
         ],
       });
@@ -260,7 +299,7 @@ export function ChatMintWorkbench() {
         address: contractAddress,
         abi: chatMintAbi,
         functionName: "mint",
-        args: [asset.tokenURI],
+        args: [tokenURI],
         value: freshCost,
         account: address,
       });
@@ -462,11 +501,11 @@ export function ChatMintWorkbench() {
                 </div>
                 <div>
                   <span>Metadata CID：</span>
-                  <code>{asset.metadataCID}</code>
+                  <code>{asset.metadataCID ?? "点击铸造时生成"}</code>
                 </div>
                 <div>
                   <span>tokenURI：</span>
-                  <code>{asset.tokenURI}</code>
+                  <code>{asset.tokenURI ?? "点击铸造时生成"}</code>
                 </div>
               </div>
             </div>
