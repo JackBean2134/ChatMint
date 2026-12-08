@@ -9,6 +9,8 @@ import {
 } from "@/lib/server/pinata";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
 
 interface GenerateRequestBody {
   prompt?: unknown;

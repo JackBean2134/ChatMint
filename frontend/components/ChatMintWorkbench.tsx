@@ -19,6 +19,8 @@ import {
 } from "wagmi";
 import { chatMintAbi } from "@/lib/chatmint-abi";
 import { activeChain, getContractAddress } from "@/lib/wagmi";
+import { PromptAssistant } from "@/components/PromptAssistant";
+
 
 interface GeneratedAsset {
   tokenURI: string;
@@ -85,13 +87,13 @@ export function ChatMintWorkbench() {
   const { data: globalReads, refetch: refetchGlobal } = useReadContracts({
     contracts: contractBase
       ? [
-          { ...contractBase, functionName: "totalSupply" },
-          { ...contractBase, functionName: "MAX_SUPPLY" },
-          { ...contractBase, functionName: "paused" },
-          { ...contractBase, functionName: "mintPrice" },
-          { ...contractBase, functionName: "maxPerWallet" },
-          { ...contractBase, functionName: "freeMintPerWallet" },
-        ]
+        { ...contractBase, functionName: "totalSupply" },
+        { ...contractBase, functionName: "MAX_SUPPLY" },
+        { ...contractBase, functionName: "paused" },
+        { ...contractBase, functionName: "mintPrice" },
+        { ...contractBase, functionName: "maxPerWallet" },
+        { ...contractBase, functionName: "freeMintPerWallet" },
+      ]
       : [],
     query: { enabled: Boolean(contractBase) },
   });
@@ -100,10 +102,10 @@ export function ChatMintWorkbench() {
     contracts:
       contractBase && address
         ? [
-            { ...contractBase, functionName: "mintedCount", args: [address] },
-            { ...contractBase, functionName: "remainingMints", args: [address] },
-            { ...contractBase, functionName: "mintCostFor", args: [address] },
-          ]
+          { ...contractBase, functionName: "mintedCount", args: [address] },
+          { ...contractBase, functionName: "remainingMints", args: [address] },
+          { ...contractBase, functionName: "mintCostFor", args: [address] },
+        ]
         : [],
     query: { enabled: Boolean(contractBase && address) },
   });
@@ -392,6 +394,16 @@ export function ChatMintWorkbench() {
             onChange={(e) => setPrompt(e.target.value)}
             maxLength={1000}
           />
+          <PromptAssistant
+            initialPrompt={prompt}
+            onApply={(nextPrompt, nextName) => {
+              setPrompt(nextPrompt.slice(0, 1000));
+              if (nextName && !nftName.trim()) {
+                setNftName(nextName.slice(0, 80));
+              }
+            }}
+          />
+
 
           <div className="actions">
             <button
