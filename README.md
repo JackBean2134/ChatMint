@@ -10,6 +10,9 @@
 
 ChatMint 是一个 AI 生成 NFT 的完整 DApp：用户在输入框里描述想要的画面，或者干脆用中文说一句需求让 AI 帮忙改写提示词；生图结果自动固定到 IPFS，确认后由钱包签名，把 `tokenURI` 铸造成链上 NFT。
 
+![ChatMint 工作台](docs/screenshot.png)
+
+
 整个项目分成两部分：
 
 - `contracts/` —— Solidity + Foundry 实现的 ERC-721 铸造合约，含上限、限购、免费额度、URI 去重、暂停与提现。
