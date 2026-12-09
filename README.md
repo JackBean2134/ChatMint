@@ -63,7 +63,7 @@ flowchart LR
 - 铸造前用 `multicall` 一次重读暂停状态、剩余额度、应付款、URI 占用，价格漂移时中断并要求二次确认
 - 复核通过后先 `simulateContract` 预演，再发签名请求，把 revert 前置到签名之前
 - AI 生图、提示词优化、IPFS 固定全部在 Route Handler 内完成，API Key 与 Pinata JWT 不出服务端
-- 失败时按已产生的 CID 反向 unpin，不留孤儿文件
+- 用户放弃或重新生成作品时主动回收旧图，已铸造成功的作品受状态守卫保护、不会被误删
 
 ## 技术栈
 
@@ -312,7 +312,7 @@ CI 在每次 push 与 PR 上执行 `forge fmt --check`、`forge build --sizes`�
 3. **金额精确校验**：`msg.value` 必须等于 `mintCostFor(msg.sender)`，多付少付都 revert，不存在"多付不退"。
 4. **交易前置校验**：前端在签名前用 `multicall` 复读四项链上状态，价格或额度变化时中断并要求确认，再 `simulateContract` 预演一次。
 5. **密钥隔离**：生图与 Pinata 凭据只在 Route Handler 中读取，客户端仅调用项目自身的 API 路由。
-6. **失败回滚**：图片固定后若后续步骤失败，按已产生的 CID 反向 unpin；用户放弃作品也会主动回收。
+6. **存储回收**：用户放弃或重新生成作品时，前端调用 `/api/discard-artwork` 把已固定的图片 unpin；该调用带 `stage !== "minted"` 守卫，已上链作品的图片不会被回收。注意元数据固定失败时不会自动回滚，需要用户重新生成才会被清理。
 7. **提现不可篡改去向**：`withdraw` 只会打到 `treasury`，且 `onlyOwner + nonReentrant`，不能指定任意收款地址。
 
 ## 已知限制
