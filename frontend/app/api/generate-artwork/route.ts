@@ -8,7 +8,7 @@ import {
 } from "@/lib/server/provider-override";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 interface GenerateArtworkBody {
     prompt?: unknown;

@@ -66,6 +66,7 @@ flowchart LR
 - 铸造前用 `multicall` 一次重读暂停状态、剩余额度、应付款、URI 占用，价格漂移时中断并要求二次确认
 - 复核通过后先 `simulateContract` 预演，再发签名请求，把 revert 前置到签名之前
 - AI 生图、提示词优化、IPFS 固定全部在 Route Handler 内完成，API Key 与 Pinata JWT 不出服务端
+- 对话与生图支持内置多厂商预设（DeepSeek / 方舟 / 百炼 / 智谱 / 硅基流动 / OpenAI / OpenRouter），也可在页面填自己的 Key，按请求覆盖、用完即弃
 - 用户放弃或重新生成作品时主动回收旧图，已铸造成功的作品受状态守卫保护、不会被误删
 
 ## 技术栈
@@ -169,8 +170,11 @@ constructor(
 把中文自然语言需求转成英文生图提示词，返回结构化 JSON。
 
 ```jsonc
-// request
-{ "messages": [{ "role": "user", "content": "雨夜霓虹街头的折纸鹤，赛博朋克风" }] }
+// request（provider 可选：浏览器里填了 Key 才会带，覆盖服务端环境变量）
+{
+  "messages": [{ "role": "user", "content": "雨夜霓虹街头的折纸鹤，赛博朋克风" }],
+  "provider": { "apiKey": "sk-...", "endpoint": "https://api.deepseek.com/v1/chat/completions", "model": "deepseek-chat" }
+}
 
 // response
 { "reply": "把它改写成了……", "prompt": "a neon origami crane ...", "name": "Neon Crane" }
@@ -178,16 +182,19 @@ constructor(
 
 最多 8 条消息、单条 800 字；`AI_CHAT_API_KEY` 缺省时回退到 `AI_IMAGE_API_KEY`。`maxDuration = 60`。
 
+`provider` 里的 `endpoint` 必须命中 `lib/server/provider-override.ts` 的白名单（https + 已知厂商域名），否则 400 —— 这层校验是为了防止 Route Handler 被当成任意地址的代理（SSRF）。`response_format: json_object` 只对支持该参数的厂商发送。
+
 ### `POST /api/generate-artwork`
 
 生图并固定图片，返回预览地址，不写元数据。
 
 ```jsonc
-{ "prompt": "a neon origami crane ...", "name": "Neon Crane" }
+{ "prompt": "a neon origami crane ...", "name": "Neon Crane",
+  "provider": { "apiKey": "sk-...", "endpoint": "https://ark.cn-beijing.volces.com/api/v3/images/generations", "model": "doubao-seedream-5-5-261028", "size": "1024x1024" } }
 // → { "imageCID": "Qm...", "previewUrl": "https://gateway.../Qm...", "prompt": "...", "name": "..." }
 ```
 
-`maxDuration = 60`。
+`provider` 规则同上（可选、需命中白名单）。对支持 `response_format` 的厂商（火山方舟）会优先请求 `b64_json`，直接拿 base64 落 Pinata，少一次 CDN 下载；只返回 `url` 的厂商会再下载一次，失败时错误信息会带上具体 CDN 域名。`maxDuration = 120`。
 
 ### `POST /api/pin-metadata`
 
@@ -260,6 +267,25 @@ npm run dev        # http://localhost:3000
 npm run typecheck  # tsc --noEmit
 ```
 
+### 4. 本地网络与代理（中国大陆环境常踩）
+
+Node 内置的 `fetch` **不读** `HTTP_PROXY` / `HTTPS_PROXY`，所以常见现象是 `curl` 能通、页面里却报 `fetch failed` 或 `The operation was aborted due to timeout`。Node 22 起可以加 `--use-env-proxy`（或环境变量 `NODE_USE_ENV_PROXY=1`）让它认这两个变量：
+
+```bash
+export HTTPS_PROXY=http://127.0.0.1:7890   # 换成你自己的代理端口
+export HTTP_PROXY="$HTTPS_PROXY"
+export NODE_USE_ENV_PROXY=1
+npm run dev
+```
+
+PowerShell：
+
+```powershell
+$env:HTTPS_PROXY="http://127.0.0.1:7890"; $env:HTTP_PROXY=$env:HTTPS_PROXY; $env:NODE_USE_ENV_PROXY="1"; npm run dev
+```
+
+> 不想折腾代理也可以：在页面「模型设置」里换成当前网络能直达的厂商（对话与生图可分别选），或直接填自己的 Key。
+
 ## 部署合约
 
 ```bash
@@ -320,7 +346,8 @@ CI 在每次 push 与 PR 上执行 `forge fmt --check`、`forge build --sizes`�
 
 ## 已知限制
 
-- 生图与 IPFS 固定依赖第三方 provider，接口额度或可用性直接影响功能；未做多 provider 冗余。
+- 生图与 IPFS 固定依赖第三方 provider：对话与生图已支持多厂商预设与自带 Key，但 Pinata 仍只认部署方的 JWT。
+- 火山方舟默认返回 CDN 链接，其域名 `ark-acg-cn-beijing.tos-cn-beijing.volces.com` 在国内部分网络下不可达；代码已改为优先请求 `b64_json` 绕过下载，只回 URL 的厂商仍受该网络影响。
 - 提示词助手只处理最近 8 条消息，长对话会丢失早期设定。
 - 合约目前只在测试网验证，未经审计，请勿直接用于主网资金场景。
 - CI 目前只覆盖合约侧，前端 `typecheck` / `build` 仍需本地执行。
