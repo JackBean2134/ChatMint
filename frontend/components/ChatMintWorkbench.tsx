@@ -146,9 +146,12 @@ export function ChatMintWorkbench() {
       return;
     }
 
-    // 重新生成时回收上一张已固定但未铸造的图片，避免占用 Pinata 存储
-
-    if (asset?.imageCID && stage !== "minted") {
+    // 重新生成时回收上一张已固定但未铸造的图片，避免占用 Pinata 存储；
+    // 已铸造的作品不能回收（tokenURI 已指向它），只清理页面状态开启新一轮
+    if (stage === "minted") {
+      setAsset(null);
+      setTxHash(undefined);
+    } else if (asset?.imageCID) {
       void fetch("/api/discard-artwork", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -456,10 +459,14 @@ export function ChatMintWorkbench() {
             <button
               type="button"
               className="btnPrimary"
-              disabled={stage === "generating" || stage === "verifying_chain" || stage === "awaiting_wallet" || stage === "confirming" || stage === "minted"}
+              disabled={stage === "generating" || stage === "verifying_chain" || stage === "awaiting_wallet" || stage === "confirming"}
               onClick={handleGenerate}
             >
-              {stage === "generating" ? "AI 生图并上传 IPFS 中..." : "生成作品并上传 Pinata"}
+              {stage === "generating"
+                ? "AI 生图并上传 IPFS 中..."
+                : stage === "minted"
+                  ? "再生成一件作品"
+                  : "生成作品并上传 Pinata"}
             </button>
 
             <button
@@ -472,7 +479,8 @@ export function ChatMintWorkbench() {
                 stage === "generating" ||
                 stage === "verifying_chain" ||
                 stage === "awaiting_wallet" ||
-                stage === "confirming"
+                stage === "confirming" ||
+                stage === "minted"
               }
               onClick={executeMintWithFreshGuard}
             >
@@ -480,9 +488,11 @@ export function ChatMintWorkbench() {
                 ? "核验最新链上额度与价格..."
                 : stage === "awaiting_wallet"
                   ? "请在钱包中确认签名..."
-                  : stage === "confirming" || isConfirming
-                    ? "链上交易确认中..."
-                    : "核验并铸造 NFT"}
+                  : stage === "minted"
+                    ? "本次作品已铸造完成"
+                    : stage === "confirming" || isConfirming
+                      ? "链上交易确认中..."
+                      : "核验并铸造 NFT"}
             </button>
           </div>
 
