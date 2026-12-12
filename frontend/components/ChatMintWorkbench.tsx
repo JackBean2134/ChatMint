@@ -75,6 +75,8 @@ export function ChatMintWorkbench() {
   const { writeContractAsync } = useWriteContract();
 
   const [prompt, setPrompt] = useState("");
+  // 用户在「想法描述」框里写的内容：不点 AI 也能直接拿去生图
+  const [brief, setBrief] = useState("");
   const [nftName, setNftName] = useState("");
   const [stage, setStage] = useState<WorkflowStage>("idle");
   const [asset, setAsset] = useState<GeneratedAsset | null>(null);
@@ -136,8 +138,11 @@ export function ChatMintWorkbench() {
     setErrorMsg(null);
     setNoticeMsg(null);
 
-    if (!prompt.trim()) {
-      setErrorMsg("请输入 AI 生图提示词（Prompt）。");
+    // 直接写描述 / 直接写提示词，两条路都放行
+    const effectivePrompt = (prompt.trim() || brief.trim()).slice(0, 1000);
+
+    if (!effectivePrompt) {
+      setErrorMsg("请先写下想画的内容：可以填「AI 提示词」，也可以写在下面的「想法描述」里。");
       return;
     }
 
@@ -160,7 +165,7 @@ export function ChatMintWorkbench() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prompt: prompt.trim(),
+          prompt: effectivePrompt,
           name: nftName.trim() || undefined,
         }),
       });
@@ -173,7 +178,7 @@ export function ChatMintWorkbench() {
       setAsset({
         imageCID: data.imageCID,
         previewUrl: data.previewUrl,
-        prompt: data.prompt || prompt.trim(),
+        prompt: data.prompt || effectivePrompt,
         name: data.name || nftName.trim() || `ChatMint #${Date.now()}`,
       });
       setStage("ready");
@@ -423,7 +428,7 @@ export function ChatMintWorkbench() {
           />
 
           <label className="fieldLabel" htmlFor="prompt">
-            AI 提示词（Prompt）
+            AI 提示词（Prompt，也可直接写中文）
           </label>
           <textarea
             id="prompt"
@@ -435,7 +440,9 @@ export function ChatMintWorkbench() {
             maxLength={1000}
           />
           <PromptAssistant
-            initialPrompt={prompt}
+            draft={brief}
+            onDraftChange={setBrief}
+            fallbackPrompt={prompt}
             onApply={(nextPrompt, nextName) => {
               setPrompt(nextPrompt.slice(0, 1000));
               if (nextName && !nftName.trim()) {

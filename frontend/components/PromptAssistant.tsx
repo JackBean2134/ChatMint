@@ -13,28 +13,35 @@ interface Suggestion {
 }
 
 interface PromptAssistantProps {
-    initialPrompt?: string;
+    /** 用户在这块描述框里写的内容（由父组件持有，直接可用于生图） */
+    draft: string;
+    onDraftChange: (value: string) => void;
+    /** 上方「AI 提示词」框的当前值：描述框为空时，AI 改写就用它兜底 */
+    fallbackPrompt?: string;
     onApply: (prompt: string, name?: string) => void;
 }
 
-export function PromptAssistant({ initialPrompt = "", onApply }: PromptAssistantProps) {
+export function PromptAssistant({
+    draft,
+    onDraftChange,
+    fallbackPrompt = "",
+    onApply,
+}: PromptAssistantProps) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
-    const [input, setInput] = useState("");
     const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const userMessage = (content: string): ChatMessage => ({ role: "user", content });
     const assistantMessage = (content: string): ChatMessage => ({ role: "assistant", content });
 
+    const source = (draft.trim() || fallbackPrompt.trim()).slice(0, 800);
 
     const send = async () => {
-        const text = (input.trim() || initialPrompt.trim()).slice(0, 800);
-        if (!text || loading) return;
+        if (!source || loading) return;
 
-        const nextMessages: ChatMessage[] = [...messages, userMessage(text)].slice(-8);
+        const nextMessages: ChatMessage[] = [...messages, userMessage(source)].slice(-8);
 
         setMessages(nextMessages);
-        setInput("");
         setLoading(true);
         setError(null);
 
@@ -79,26 +86,38 @@ export function PromptAssistant({ initialPrompt = "", onApply }: PromptAssistant
                 </div>
             )}
 
+            <label className="fieldLabel" htmlFor="brief">
+                想法描述（可选，中文就行；写了可以直接拿去生图）
+            </label>
             <textarea
+                id="brief"
                 className="textarea"
                 rows={2}
-                placeholder="用中文说需求，例如：想要一只在雨夜霓虹街头悬浮的折纸鹤，赛博朋克风格"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
+                placeholder="例如：一只在雨夜霓虹街头悬浮的折纸鹤，赛博朋克风格"
+                value={draft}
+                onChange={(e) => onDraftChange(e.target.value)}
                 maxLength={800}
             />
 
             <div className="actions">
-                <button type="button" className="btnSecondary" onClick={send} disabled={loading}>
+                <button
+                    type="button"
+                    className="btnSecondary"
+                    onClick={send}
+                    disabled={loading || !source}
+                >
                     {loading ? "AI 在改写提示词..." : "让 AI 帮我写提示词"}
                 </button>
                 <button
                     type="button"
                     className="btnSecondary"
                     disabled={!suggestion}
-                    onClick={() => suggestion && onApply(suggestion.prompt, suggestion.name)}
+                    onClick={() => {
+                        if (!suggestion) return;
+                        onApply(suggestion.prompt, suggestion.name);
+                    }}
                 >
-                    使用这段提示词
+                    把建议填进「AI 提示词」
                 </button>
             </div>
 
