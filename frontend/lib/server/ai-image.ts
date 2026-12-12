@@ -8,20 +8,26 @@ export interface GeneratedImage {
   extension: string;
 }
 
-const DEFAULT_AI_IMAGE_URL = "https://api.openai.com/v1/images/generations";
-const DEFAULT_AI_IMAGE_MODEL = "gpt-image-1";
+/** 由路由层解析好再传进来：本模块自身不读任何环境变量，避免密钥来源混乱 */
+export interface ImageProviderConfig {
+  apiKey: string;
+  endpoint: string;
+  model: string;
+  size?: string;
+}
+
+const DEFAULT_IMAGE_SIZE = "1024x1024";
 
 /**
- * Generates an image via an OpenAI-compatible Images API endpoint using server-only credentials.
+ * 调用 OpenAI 兼容的 Images API（/images/generations）生成图片。
+ * 支持返回 b64_json（OpenAI 默认）或 url（火山方舟、硅基流动等）两种形态。
  */
-export async function generateAiImage(prompt: string): Promise<GeneratedImage> {
-  const apiKey = process.env.AI_IMAGE_API_KEY;
-  if (!apiKey) {
-    throw new Error("Missing AI_IMAGE_API_KEY on server");
-  }
-
-  const endpoint = process.env.AI_IMAGE_API_URL || DEFAULT_AI_IMAGE_URL;
-  const model = process.env.AI_IMAGE_MODEL || DEFAULT_AI_IMAGE_MODEL;
+export async function generateAiImage(
+  prompt: string,
+  config: ImageProviderConfig
+): Promise<GeneratedImage> {
+  const { apiKey, endpoint, model } = config;
+  const size = config.size || DEFAULT_IMAGE_SIZE;
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -33,15 +39,19 @@ export async function generateAiImage(prompt: string): Promise<GeneratedImage> {
       model,
       prompt,
       n: 1,
-      size: "1024x1024",
+      size,
     }),
     cache: "no-store",
+    signal: AbortSignal.timeout(90_000),
   });
 
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
+    const host = safeHost(endpoint);
     throw new Error(
-      `AI image generation failed (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`
+      `生图接口调用失败（${response.status}${host ? ` @ ${host}` : ""}）${
+        detail ? `：${detail.slice(0, 200)}` : ""
+      }`
     );
   }
 
@@ -51,7 +61,7 @@ export async function generateAiImage(prompt: string): Promise<GeneratedImage> {
 
   const first = payload.data?.[0];
   if (!first) {
-    throw new Error("AI image provider returned empty image data");
+    throw new Error("生图接口返回了空数据");
   }
 
   if (first.b64_json) {
@@ -63,9 +73,9 @@ export async function generateAiImage(prompt: string): Promise<GeneratedImage> {
   }
 
   if (first.url) {
-    const imgRes = await fetch(first.url, { cache: "no-store" });
+    const imgRes = await fetch(first.url, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
     if (!imgRes.ok) {
-      throw new Error(`Failed to download generated image (${imgRes.status})`);
+      throw new Error(`下载生成图片失败（${imgRes.status}）`);
     }
     const contentType = imgRes.headers.get("content-type") || "image/png";
     const ext = contentType.includes("jpeg") ? "jpg" : contentType.includes("webp") ? "webp" : "png";
@@ -77,5 +87,13 @@ export async function generateAiImage(prompt: string): Promise<GeneratedImage> {
     };
   }
 
-  throw new Error("AI image provider response missing b64_json and url");
+  throw new Error("生图接口响应里既没有 b64_json 也没有 url");
+}
+
+function safeHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "";
+  }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { ProviderOverride } from "@/lib/ai-providers";
 
 interface ChatMessage {
     role: "user" | "assistant";
@@ -19,6 +20,8 @@ interface PromptAssistantProps {
     /** 上方「AI 提示词」框的当前值：描述框为空时，AI 改写就用它兜底 */
     fallbackPrompt?: string;
     onApply: (prompt: string, name?: string) => void;
+    /** 浏览器里选的对话厂商覆盖项，不传则用服务端环境变量 */
+    provider?: ProviderOverride;
 }
 
 export function PromptAssistant({
@@ -26,6 +29,7 @@ export function PromptAssistant({
     onDraftChange,
     fallbackPrompt = "",
     onApply,
+    provider,
 }: PromptAssistantProps) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -49,7 +53,7 @@ export function PromptAssistant({
             const response = await fetch("/api/chat", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ messages: nextMessages }),
+                body: JSON.stringify({ messages: nextMessages, provider }),
             });
 
             const data = (await response.json()) as {

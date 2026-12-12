@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -20,6 +20,8 @@ import {
 import { chatMintAbi } from "@/lib/chatmint-abi";
 import { activeChain, getContractAddress } from "@/lib/wagmi";
 import { PromptAssistant } from "@/components/PromptAssistant";
+import { ModelSettings, defaultChannel, type ChannelSettings } from "@/components/ModelSettings";
+import { CHAT_PRESETS, IMAGE_PRESETS, toOverride } from "@/lib/ai-providers";
 
 interface GeneratedAsset {
   imageCID: string;
@@ -30,6 +32,8 @@ interface GeneratedAsset {
   metadataCID?: string;
 }
 
+
+const SETTINGS_STORAGE_KEY = "chatmint.modelSettings.v1";
 
 type WorkflowStage =
   | "idle"
@@ -77,12 +81,53 @@ export function ChatMintWorkbench() {
   const [prompt, setPrompt] = useState("");
   // 用户在「想法描述」框里写的内容：不点 AI 也能直接拿去生图
   const [brief, setBrief] = useState("");
+  const [chatChannel, setChatChannel] = useState<ChannelSettings>(() => defaultChannel(CHAT_PRESETS));
+  const [imageChannel, setImageChannel] = useState<ChannelSettings>(() => defaultChannel(IMAGE_PRESETS));
   const [nftName, setNftName] = useState("");
   const [stage, setStage] = useState<WorkflowStage>("idle");
   const [asset, setAsset] = useState<GeneratedAsset | null>(null);
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>(undefined);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  // 只存本标签页：Key 不落盘、不进 localStorage，关标签页即失效
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { chat?: ChannelSettings; image?: ChannelSettings };
+      if (saved.chat) setChatChannel({ ...defaultChannel(CHAT_PRESETS), ...saved.chat });
+      if (saved.image) setImageChannel({ ...defaultChannel(IMAGE_PRESETS), ...saved.image });
+    } catch {
+      // 配置损坏就按默认值来
+    }
+  }, []);
+
+  // 只在用户真正改动时写会话缓存，避免首帧把默认值覆盖到已保存的配置上
+  const persistChannel = (next: { chat?: ChannelSettings; image?: ChannelSettings }) => {
+    try {
+      const raw = window.sessionStorage.getItem(SETTINGS_STORAGE_KEY);
+      const prev = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      window.sessionStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...prev, ...next }));
+    } catch {
+      // 隐私模式下 sessionStorage 可能不可写
+    }
+  };
+
+  const handleChatChannel = (next: ChannelSettings) => {
+    setChatChannel(next);
+    persistChannel({ chat: next });
+  };
+
+  const handleImageChannel = (next: ChannelSettings) => {
+    setImageChannel(next);
+    persistChannel({ image: next });
+  };
+
+  // 只有用户真的填了 Key 才走请求级覆盖；否则完全沿用部署方环境变量，
+  // 免得出现「用 A 家的 key 去打 B 家的接入点」这种 401
+  const chatOverride = chatChannel.apiKey.trim() ? toOverride(chatChannel) : undefined;
+  const imageOverride = imageChannel.apiKey.trim() ? toOverride(imageChannel) : undefined;
 
   const contractBase = contractAddress
     ? ({ address: contractAddress, abi: chatMintAbi, chainId: activeChain.id } as const)
@@ -170,6 +215,7 @@ export function ChatMintWorkbench() {
         body: JSON.stringify({
           prompt: effectivePrompt,
           name: nftName.trim() || undefined,
+          provider: imageOverride,
         }),
       });
 
@@ -417,6 +463,12 @@ export function ChatMintWorkbench() {
       <section className="workspaceGrid">
         <div className="panel">
           <h2>1. 描述你想创作的 NFT</h2>
+          <ModelSettings
+            chat={chatChannel}
+            image={imageChannel}
+            onChatChange={handleChatChannel}
+            onImageChange={handleImageChannel}
+          />
           <label className="fieldLabel" htmlFor="nft-name">
             作品名称（可选）
           </label>
@@ -446,6 +498,7 @@ export function ChatMintWorkbench() {
             draft={brief}
             onDraftChange={setBrief}
             fallbackPrompt={prompt}
+            provider={chatOverride}
             onApply={(nextPrompt, nextName) => {
               setPrompt(nextPrompt.slice(0, 1000));
               if (nextName && !nftName.trim()) {

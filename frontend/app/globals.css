@@ -247,3 +247,54 @@ button:disabled {
   color: #d7dbe0;
   font-size: 14px;
 }
+
+/* 模型设置面板（BYOK / 多厂商切换） */
+.modelSettings {
+  margin: 0.85rem 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #0b1017;
+}
+
+.modelSettings summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: #cfd6e4;
+}
+
+.settingsHint {
+  margin: 0.55rem 0;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: #8a93a6;
+}
+
+.settingsBlock {
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--border);
+}
+
+.settingsBlock h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.88rem;
+  color: #e6ebf5;
+}
+
+.settingsLink {
+  display: inline-block;
+  margin: 0.3rem 0 0.55rem;
+  font-size: 0.78rem;
+  color: #6fb3ff;
+  text-decoration: none;
+}
+
+.settingsLink:hover {
+  text-decoration: underline;
+}
+
+select.input {
+  appearance: auto;
+  cursor: pointer;
+}

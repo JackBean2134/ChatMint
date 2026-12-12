@@ -1,10 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+    ProviderConfigError,
+    resolveProvider,
+    type ResolvedProvider,
+} from "@/lib/server/provider-override";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const DEFAULT_CHAT_URL = "https://api.openai.com/v1/chat/completions";
 const DEFAULT_CHAT_MODEL = "gpt-4o-mini";
+
+// 只有确认支持 response_format=json_object 的厂商才发送该参数，否则会被 400 拒绝
+const JSON_MODE_HOSTS = new Set([
+    "api.openai.com",
+    "api.deepseek.com",
+    "dashscope.aliyuncs.com",
+    "open.bigmodel.cn",
+]);
+
+function safeHost(endpoint: string): string {
+    try {
+        return new URL(endpoint).host;
+    } catch {
+        return "";
+    }
+}
 
 const MAX_MESSAGES = 8;
 const MAX_MESSAGE_LENGTH = 800;
@@ -57,9 +78,9 @@ function extractJson(raw: string): { reply?: string; prompt?: string; name?: str
 }
 
 export async function POST(request: NextRequest) {
-    let body: { messages?: unknown };
+    let body: { messages?: unknown; provider?: unknown };
     try {
-        body = (await request.json()) as { messages?: unknown };
+        body = (await request.json()) as { messages?: unknown; provider?: unknown };
     } catch {
         return NextResponse.json({ error: "Invalid JSON request body" }, { status: 400 });
     }
@@ -69,16 +90,22 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "A trailing user message is required" }, { status: 400 });
     }
 
-    const apiKey = process.env.AI_CHAT_API_KEY || process.env.AI_IMAGE_API_KEY;
-    if (!apiKey) {
-        return NextResponse.json(
-            { error: "Missing AI_CHAT_API_KEY or AI_IMAGE_API_KEY on server" },
-            { status: 500 }
-        );
+    let provider: ResolvedProvider;
+    try {
+        provider = resolveProvider(body.provider, {
+            apiKey: process.env.AI_CHAT_API_KEY || process.env.AI_IMAGE_API_KEY,
+            endpoint: process.env.AI_CHAT_API_URL || DEFAULT_CHAT_URL,
+            model: process.env.AI_CHAT_MODEL || DEFAULT_CHAT_MODEL,
+        });
+    } catch (error) {
+        const message = error instanceof ProviderConfigError ? error.message : "对话模型配置不可用";
+        return NextResponse.json({ error: message }, { status: 400 });
     }
 
-    const endpoint = process.env.AI_CHAT_API_URL || DEFAULT_CHAT_URL;
-    const model = process.env.AI_CHAT_MODEL || DEFAULT_CHAT_MODEL;
+    const endpoint = provider.endpoint;
+    const model = provider.model;
+    const apiKey = provider.apiKey;
+    const useJsonMode = JSON_MODE_HOSTS.has(safeHost(endpoint));
 
     try {
         const response = await fetch(endpoint, {
@@ -92,7 +119,7 @@ export async function POST(request: NextRequest) {
                 messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
                 temperature: 0.7,
                 max_tokens: 400,
-                response_format: { type: "json_object" },
+                ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
             }),
             cache: "no-store",
             signal: AbortSignal.timeout(45_000),
@@ -101,7 +128,7 @@ export async function POST(request: NextRequest) {
         if (!response.ok) {
             const detail = await response.text().catch(() => "");
             throw new Error(
-                `Chat completion failed (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`
+                `对话接口调用失败（${response.status}${safeHost(endpoint) ? ` @ ${safeHost(endpoint)}` : ""}）${detail ? `：${detail.slice(0, 200)}` : ""}`
             );
         }
 
