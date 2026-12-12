@@ -1,0 +1,25 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "contract": "ChatMintNFT",
+  "address": "0xDdeb86c04E304b6aE5AACF2Da396a08FDE221e1D",
+  "transactionHash": "0x677540c04e798bcd04baff851daf9f7840b8c3f11c153145b5311b93f4900429",
+  "blockNumber": 12319284,
+  "gasUsed": "23282640",
+  "deployer": "0xf7786E7e83B1f1436eab3D6512074Ad7Dee6922A",
+  "compiler": "0.8.37",
+  "optimizer": false,
+  "constructorArgs": {
+    "name_": "ChatMint",
+    "symbol_": "CMINT",
+    "maxSupply_": 1000,
+    "mintPrice_": "1000000000000000",
+    "maxPerWallet_": 5,
+    "freeMintPerWallet_": 1,
+    "treasury_": "0xf7786E7e83B1f1436eab3D6512074Ad7Dee6922A",
+    "initialOwner_": "0xf7786E7e83B1f1436eab3D6512074Ad7Dee6922A"
+  },
+  "explorer": "https://sepolia.etherscan.io/address/0xDdeb86c04E304b6aE5AACF2Da396a08FDE221e1D",
+  "verified": false,
+  "notes": "前端 NEXT_PUBLIC_CONTRACT_ADDRESS / NEXT_PUBLIC_CHAIN_ID 需与此文件保持一致"
+}

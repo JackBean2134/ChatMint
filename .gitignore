@@ -31,3 +31,7 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 
+
+# Foundry broadcast artifacts (deployment logs, not source)
+/contracts/broadcast/
+*.recovery.lock
