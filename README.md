@@ -67,6 +67,7 @@ flowchart LR
 - 复核通过后先 `simulateContract` 预演，再发签名请求，把 revert 前置到签名之前
 - AI 生图、提示词优化、IPFS 固定全部在 Route Handler 内完成，API Key 与 Pinata JWT 不出服务端
 - 对话与生图支持内置多厂商预设（DeepSeek / 方舟 / 百炼 / 智谱 / 硅基流动 / OpenAI / OpenRouter），也可在页面填自己的 Key，按请求覆盖、用完即弃
+- 生图响应的四种结构（`data[]` / `images[]` / `output.choices[]` / `message.images[]`）在服务端归一化，换厂商、换模型都不用改代码
 - 用户放弃或重新生成作品时主动回收旧图，已铸造成功的作品受状态守卫保护、不会被误删
 
 ## 技术栈
@@ -194,7 +195,27 @@ constructor(
 // → { "imageCID": "Qm...", "previewUrl": "https://gateway.../Qm...", "prompt": "...", "name": "..." }
 ```
 
-`provider` 规则同上（可选、需命中白名单）。对支持 `response_format` 的厂商（火山方舟）会优先请求 `b64_json`，直接拿 base64 落 Pinata，少一次 CDN 下载；只返回 `url` 的厂商会再下载一次，失败时错误信息会带上具体 CDN 域名。`maxDuration = 120`。
+`provider` 规则同上（可选、需命中白名单）。`maxDuration = 120`。
+
+各家 `/images/generations` 的响应结构并不统一，服务端统一做了一次归一化，所以换厂商、换模型都不用改代码：
+
+| 厂商 | 图片字段落点 | 支持 `response_format=b64_json` |
+| --- | --- | --- |
+| OpenAI DALL·E | `data[].url` / `data[].b64_json` | 支持 |
+| OpenAI gpt-image 系列 | `data[].b64_json` | **不支持**，本来就只回 base64 |
+| 火山方舟 Seedream | `data[].b64_json` / `data[].url` | 支持（默认走 base64） |
+| 硅基流动 | `images[].url`（字段名是 `images`，不是 `data`） | 不支持 |
+| 阿里百炼 Qwen-Image | `output.choices[].message.content[].image` | 部分模型同步调用支持 |
+| 智谱 CogView | `data[].url` | 不支持 |
+| OpenRouter | `choices[].message.images[].image_url.url`（Data URL） | 不适用 |
+
+归一化层会递归找出 `data[].b64_json`、`images[].url`、`output.choices[].message.content[].image`、`message.images[].image_url.url`、裸 `data:image/...` 这几种形态，嗅探 PNG/JPEG/WebP 头字节确定 MIME。
+
+图片取不回来时的处理：
+
+1. 下载重试 3 次（退避 1.2s / 2.4s；401/403/404/410 视为签名过期，不重试）。
+2. 仍失败且第一跳没要过 base64，就**用同一 prompt 再请求一次 `b64_json`** 把图救回来（会多一次生图调用，可用 `AI_IMAGE_B64_FALLBACK=off` 关掉）。
+3. 还是失败，返回 `502` 并带上 `{ "ipfsReady": false, "previewUrl": "<原始 CDN 链接>" }`，页面会直接展示这张图并说明「没能转存 IPFS」，不会整页报错。
 
 ### `POST /api/pin-metadata`
 
@@ -347,7 +368,7 @@ CI 在每次 push 与 PR 上执行 `forge fmt --check`、`forge build --sizes`�
 ## 已知限制
 
 - 生图与 IPFS 固定依赖第三方 provider：对话与生图已支持多厂商预设与自带 Key，但 Pinata 仍只认部署方的 JWT。
-- 火山方舟默认返回 CDN 链接，其域名 `ark-acg-cn-beijing.tos-cn-beijing.volces.com` 在国内部分网络下不可达；代码已改为优先请求 `b64_json` 绕过下载，只回 URL 的厂商仍受该网络影响。
+- 火山方舟默认返回 CDN 链接，其域名 `ark-acg-cn-beijing.tos-cn-beijing.volces.com` 在国内部分网络下不可达；代码对支持该参数的厂商优先请求 `b64_json` 绕过下载，并在只回 URL 时自动再要一次 base64 兜底。仍取不回的图会在页面上展示原图但无法铸造。
 - 提示词助手只处理最近 8 条消息，长对话会丢失早期设定。
 - 合约目前只在测试网验证，未经审计，请勿直接用于主网资金场景。
 - CI 目前只覆盖合约侧，前端 `typecheck` / `build` 仍需本地执行。

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateAiImage } from "@/lib/server/ai-image";
+import { generateAiImage, ImageDownloadError } from "@/lib/server/ai-image";
 import { buildGatewayUrl, pinFileToPinata } from "@/lib/server/pinata";
+import { preferB64ForEndpoint } from "@/lib/ai-providers";
 import {
     ProviderConfigError,
     resolveProvider,
@@ -55,12 +56,19 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: message }, { status: 400 });
     }
 
+    // 只有确认支持 response_format=b64_json 的接入点才请求 base64，其余按厂商默认走 url
+    const requestedB64 =
+        provider.preferB64 === true ||
+        process.env.AI_IMAGE_RESPONSE_FORMAT === "b64_json" ||
+        preferB64ForEndpoint(provider.endpoint);
+
     try {
         const generated = await generateAiImage(prompt, {
             apiKey: provider.apiKey,
             endpoint: provider.endpoint,
             model: provider.model,
             size: provider.size,
+            preferB64: requestedB64,
         });
         const imageCid = await pinFileToPinata({
             buffer: generated.buffer,
@@ -79,6 +87,21 @@ export async function POST(request: NextRequest) {
             { status: 200 }
         );
     } catch (error) {
+        // 图已经生成出来了，只是没转存成功：把原链接交给页面，至少能看见这张图
+        if (error instanceof ImageDownloadError) {
+            console.error("[generate-artwork] download failed:", error.message);
+            return NextResponse.json(
+                {
+                    error: error.message,
+                    previewUrl: error.sourceUrl,
+                    ipfsReady: false,
+                    prompt,
+                    name: nftName,
+                },
+                { status: 502 }
+            );
+        }
+
         const message = error instanceof Error ? error.message : "Failed to generate artwork";
         console.error("[generate-artwork] failed:", message);
         return NextResponse.json({ error: message }, { status: 502 });

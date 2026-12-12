@@ -86,6 +86,8 @@ export function ChatMintWorkbench() {
   const [nftName, setNftName] = useState("");
   const [stage, setStage] = useState<WorkflowStage>("idle");
   const [asset, setAsset] = useState<GeneratedAsset | null>(null);
+  /** 图生成出来了但服务端没取回来：只展示原图，不能铸造 */
+  const [previewOnlyUrl, setPreviewOnlyUrl] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>(undefined);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -182,6 +184,7 @@ export function ChatMintWorkbench() {
   const handleGenerate = async () => {
     setErrorMsg(null);
     setNoticeMsg(null);
+    setPreviewOnlyUrl(null);
 
     // 直接写描述 / 直接写提示词，两条路都放行
     const effectivePrompt = (prompt.trim() || brief.trim()).slice(0, 1000);
@@ -219,7 +222,17 @@ export function ChatMintWorkbench() {
         }),
       });
 
-      const data = (await response.json()) as Partial<GeneratedAsset> & { error?: string };
+      const data = (await response.json()) as Partial<GeneratedAsset> & {
+        error?: string;
+        ipfsReady?: boolean;
+      };
+
+      // 图已经生成、但服务端没能把它转存到 IPFS：先给用户看这张图
+      if (data.previewUrl && data.ipfsReady === false) {
+        setPreviewOnlyUrl(data.previewUrl);
+        throw new Error("图片已生成，但没能转存到 IPFS —— 右侧可以直接看到这张图。");
+      }
+
       if (!response.ok || !data.imageCID || !data.previewUrl) {
         throw new Error(data.error || "AI 生图或图片上传 IPFS 失败");
       }
@@ -577,6 +590,25 @@ export function ChatMintWorkbench() {
                 <div>
                   <span>tokenURI：</span>
                   <code>{asset.tokenURI ?? "点击铸造时生成"}</code>
+                </div>
+              </div>
+            </div>
+          ) : previewOnlyUrl ? (
+            <div className="previewContent">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={previewOnlyUrl} alt="Generated artwork (not pinned)" className="previewImg" />
+              <div className="metaList">
+                <div>
+                  <span>IPFS：</span>
+                  <code>未转存（服务端取不回这张图）</code>
+                </div>
+                <div>
+                  <span>原图地址：</span>
+                  <code className="breakAll">{previewOnlyUrl}</code>
+                </div>
+                <div>
+                  <span>能做什么：</span>
+                  <span>换一个直接返回 base64 的厂商，或给部署环境配代理后重新生成</span>
                 </div>
               </div>
             </div>

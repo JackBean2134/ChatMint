@@ -20,6 +20,27 @@ export interface ProviderOverride {
     endpoint?: string;
     model?: string;
     size?: string;
+    /**
+     * 强制请求 response_format=b64_json。
+     * 默认由接入点能力表决定；用户遇到「图片 URL 取不回来」时可以手动打开。
+     */
+    preferB64?: boolean;
+}
+
+/**
+ * 这些接入点支持 response_format=b64_json，传了不会 400，且能省掉一次 CDN 下载。
+ * 反例：OpenAI gpt-image 系列不支持该参数、硅基流动与智谱 CogView 也不支持，
+ * 所以默认一律不传，只对确认过的接入点打开。
+ */
+const B64_CAPABLE_HOSTS = new Set<string>(["ark.cn-beijing.volces.com"]);
+
+/** 某个接入点是否值得请求 base64（未知厂商返回 false，走最通用的 url 形态） */
+export function preferB64ForEndpoint(endpoint: string): boolean {
+    try {
+        return B64_CAPABLE_HOSTS.has(new URL(endpoint).host);
+    } catch {
+        return false;
+    }
 }
 
 export const MAX_API_KEY_LENGTH = 512;
@@ -134,19 +155,21 @@ export function toOverride(input: {
     endpoint?: string;
     model?: string;
     size?: string;
+    preferB64?: boolean;
 }): ProviderOverride | undefined {
     const apiKey = (input.apiKey ?? "").trim().slice(0, MAX_API_KEY_LENGTH);
     const endpoint = (input.endpoint ?? "").trim().slice(0, MAX_ENDPOINT_LENGTH);
     const model = (input.model ?? "").trim().slice(0, MAX_MODEL_LENGTH);
     const size = (input.size ?? "").trim();
 
-    if (!apiKey && !endpoint && !model && !size) return undefined;
+    if (!apiKey && !endpoint && !model && !size && !input.preferB64) return undefined;
 
     const override: ProviderOverride = {};
     if (apiKey) override.apiKey = apiKey;
     if (endpoint) override.endpoint = endpoint;
     if (model) override.model = model;
     if (size) override.size = size;
+    if (input.preferB64) override.preferB64 = true;
     return override;
 }
 
@@ -168,5 +191,6 @@ export function sanitizeOverride(input: unknown): ProviderOverride {
     if (endpoint) result.endpoint = endpoint;
     if (model) result.model = model;
     if (size && /^\d{2,4}x\d{2,4}$/.test(size)) result.size = size;
+    if (raw.preferB64 === true) result.preferB64 = true;
     return result;
 }

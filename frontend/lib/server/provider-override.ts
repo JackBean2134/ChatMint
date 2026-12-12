@@ -33,6 +33,8 @@ export interface ResolvedProvider {
     endpoint: string;
     model: string;
     size?: string;
+    /** 是否请求 base64 返回（客户端可强制，未指定则由能力表决定） */
+    preferB64?: boolean;
     /** 是否来自浏览器填写（用于错误提示区分责任方） */
     fromClient: boolean;
 }
@@ -89,6 +91,7 @@ export function resolveProvider(
         endpoint,
         model,
         size: override.size,
+        preferB64: override.preferB64,
         fromClient: Boolean(override.apiKey || override.endpoint || override.model),
     };
 }

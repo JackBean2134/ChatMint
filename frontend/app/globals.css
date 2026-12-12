@@ -298,3 +298,6 @@ select.input {
   appearance: auto;
   cursor: pointer;
 }
+.breakAll {
+  word-break: break-all;
+}
