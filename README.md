@@ -284,13 +284,31 @@ cp .env.example .env.local
 > **红线**：`AI_IMAGE_API_KEY`、`AI_CHAT_API_KEY`、`PINATA_JWT` 严禁加 `NEXT_PUBLIC_` 前缀，也不要出现在任何 `"use client"` 组件里。
 
 ```bash
-npm run dev        # http://localhost:3000
-npm run typecheck  # tsc --noEmit
+bash scripts/dev.sh   # http://localhost:3000（WSL / Linux 推荐入口）
+npm run typecheck     # tsc --noEmit
 ```
+
+`scripts/dev.sh` 会自动挑一个可用的 Linux `node`，并在启动前把 `.env.local` 里的 `HTTPS_PROXY` 交给 Node 内置 `fetch`（见下一节）。如果你确认自己的网络不需要代理，`npm run dev` 效果一样。
 
 ### 4. 本地网络与代理（中国大陆环境常踩）
 
-Node 内置的 `fetch` **不读** `HTTP_PROXY` / `HTTPS_PROXY`，所以常见现象是 `curl` 能通、页面里却报 `fetch failed` 或 `The operation was aborted due to timeout`。Node 22 起可以加 `--use-env-proxy`（或环境变量 `NODE_USE_ENV_PROXY=1`）让它认这两个变量：
+Node 内置的 `fetch` **不读** `HTTP_PROXY` / `HTTPS_PROXY`，所以常见现象是 `curl` 能通、页面里却报 `fetch failed` 或 `The operation was aborted due to timeout`。这个开关必须在**进程启动时**通过 `--use-env-proxy`（或 `NODE_USE_ENV_PROXY=1`）打开，写在 `.env.local` 里对 Next 而言已经太晚。
+
+省事的办法是把代理写进 `.env.local`，然后用仓库自带的启动脚本 —— 它会在启动 Node 之前读出来：
+
+```bash
+# .env.local
+HTTPS_PROXY=http://127.0.0.1:7890
+HTTP_PROXY=http://127.0.0.1:7890
+```
+
+```bash
+bash scripts/dev.sh
+```
+
+脚本没在 `.env.local` 里找到代理时，会探测 7890 / 7891 / 10809 / 1080 这些常见本机端口，连得通就自动用。
+
+想手动控制（比如用 `npm run dev`）：
 
 ```bash
 export HTTPS_PROXY=http://127.0.0.1:7890   # 换成你自己的代理端口
