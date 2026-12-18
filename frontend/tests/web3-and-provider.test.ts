@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ipfsUriToGatewayUrl } from "../lib/ipfs.ts";
 import { fetchMintedLogsChunked, mergeMintedEvents, type MintedEventRecord } from "../lib/events.ts";
 import { resolveProvider, ProviderConfigError } from "../lib/server/provider-override.ts";
+import { collectImageCandidates } from "../lib/server/ai-image.ts";
 
 const CID_V0 = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG";
 
@@ -112,4 +113,37 @@ test("resolveProvider blocks SSRF endpoints outside ALLOWED_HOSTS", () => {
   );
   assert.equal(resolved.fromClient, true);
   assert.equal(resolved.model, "deepseek-chat");
+});
+
+test("collectImageCandidates extracts images across diverse provider schemas", () => {
+  // 1. Bare string array (e.g. Replicate / custom relays)
+  assert.deepEqual(
+    collectImageCandidates({ images: ["https://cdn.example.com/a.png"] }),
+    [{ kind: "url", value: "https://cdn.example.com/a.png" }]
+  );
+
+  // 2. Markdown image inside chat completions content
+  const md = collectImageCandidates({
+    choices: [{ message: { content: "Here is your artwork:\n![nft](https://cdn.example.com/b.webp)" } }],
+  });
+  assert.equal(md[0]?.kind, "url");
+  assert.equal(md[0]?.value, "https://cdn.example.com/b.webp");
+
+  // 3. Gemini inlineData format
+  const fakePngB64 = `iVBORw0KGgo${"A".repeat(80)}`;
+  assert.deepEqual(
+    collectImageCandidates({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: fakePngB64 } }] } }],
+    }),
+    [{ kind: "base64", value: fakePngB64, mimeType: "image/png" }]
+  );
+
+  // 4. Custom nested key name + error subtree ignored
+  assert.deepEqual(
+    collectImageCandidates({
+      error: { link: "https://docs.example.com/errors" },
+      result: { task: { img_url: "https://cdn.example.com/c.jpg" } },
+    }),
+    [{ kind: "url", value: "https://cdn.example.com/c.jpg" }]
+  );
 });

@@ -142,47 +142,182 @@ async function requestImage(prompt: string, config: ImageProviderConfig): Promis
   return (await response.json().catch(() => null)) as unknown;
 }
 
-interface ImageCandidate {
+export interface ImageCandidate {
   kind: "base64" | "url";
   value: string;
   mimeType?: string;
 }
 
-const MAX_DEPTH = 6;
-const B64_KEYS = new Set(["b64_json", "base64", "b64", "image_base64", "imagebase64"]);
-const URL_KEYS = new Set(["url", "image_url", "image", "output_url", "download_url", "link"]);
+const MAX_DEPTH = 10;
+const B64_KEYS = new Set([
+  "b64_json",
+  "base64",
+  "b64",
+  "image_base64",
+  "imagebase64",
+  "b64_image",
+  "base64_image",
+  "img_base64",
+  "encoded_image",
+  "bytesbase64encoded",
+]);
+const URL_KEYS = new Set([
+  "url",
+  "image_url",
+  "imageurl",
+  "image",
+  "img",
+  "img_url",
+  "imgurl",
+  "output_url",
+  "download_url",
+  "link",
+  "src",
+  "uri",
+  "href",
+  "image_uri",
+  "pic",
+  "pic_url",
+  "file_url",
+  "asset_url",
+  "result_url",
+  "media_url",
+  "original_url",
+  "preview_url",
+]);
+const ARRAY_URL_PARENT_KEYS = new Set([
+  "images",
+  "urls",
+  "output",
+  "outputs",
+  "results",
+  "data",
+  "media",
+  "files",
+  "assets",
+]);
+const TEXT_CONTENT_KEYS = new Set(["content", "text", "output_text", "markdown", "result", "message"]);
+const SKIP_SUBTREE_KEYS = new Set(["error", "errors"]);
+
+function detectBase64ImageMime(raw: string): string | undefined {
+  const cleaned = raw.replace(/\s+/g, "");
+  if (cleaned.length < 64 || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) return undefined;
+  if (cleaned.startsWith("iVBORw0KGgo")) return "image/png";
+  if (cleaned.startsWith("/9j/")) return "image/jpeg";
+  if (cleaned.startsWith("UklGR")) return "image/webp";
+  if (cleaned.startsWith("R0lGOD")) return "image/gif";
+  return undefined;
+}
+
+function collectFromTextContent(text: string, acc: ImageCandidate[]): void {
+  const embeddedDataUrl = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/gi;
+  for (const match of text.matchAll(embeddedDataUrl)) {
+    const parsed = parseDataUrl(match[0]);
+    if (parsed) acc.push(parsed);
+  }
+
+  const markdownImg = /!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/gi;
+  for (const match of text.matchAll(markdownImg)) {
+    if (match[1]) acc.push({ kind: "url", value: match[1] });
+  }
+
+  const bareUrl = /https?:\/\/[^\s"'<>()]+/gi;
+  for (const match of text.matchAll(bareUrl)) {
+    const candidate = match[0].replace(/[.,;!?]+$/, "");
+    if (candidate) acc.push({ kind: "url", value: candidate });
+  }
+}
 
 /**
- * 不管哪家的响应结构，把里面的图片捞出来：
+ * 兼容各类 OpenAI / 国产大模型 / 中转代理的生图返回结构：
  * - OpenAI / 方舟 / 智谱 / 腾讯：{ data: [{ b64_json | url }] }
- * - 硅基流动：{ images: [{ url }] }
+ * - 硅基流动 / Fal：{ images: [{ url }] } 或 { images: ["https://..."] }
  * - 百炼 Qwen-Image：{ output: { choices: [{ message: { content: [{ image }] } }] } }
- * - OpenRouter：{ choices: [{ message: { images: [{ image_url: { url: "data:..." } }] } }] }
+ * - OpenRouter / 对话式出图：{ choices: [{ message: { images / content: "![...](url)" } }] }
+ * - Gemini inlineData：{ mimeType: "image/png", data: "<base64>" }
+ * - 各类自定义字段（img_url / src / uri / result_url / 裸 base64 图片字节）
  */
-function collectImageCandidates(
+export function collectImageCandidates(
   value: unknown,
   depth = 0,
-  acc: ImageCandidate[] = []
+  acc: ImageCandidate[] = [],
+  parentKey = ""
 ): ImageCandidate[] {
-  if (depth > MAX_DEPTH || value === null || value === undefined) return acc;
+  collectRawCandidates(value, depth, acc, parentKey);
+  if (depth > 0) return acc;
+
+  const seen = new Set<string>();
+  return acc.filter((item) => {
+    const key = `${item.kind}:${item.value}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function collectRawCandidates(
+  value: unknown,
+  depth: number,
+  acc: ImageCandidate[],
+  parentKey: string
+): void {
+  if (depth > MAX_DEPTH || value === null || value === undefined) return;
+
+  if (typeof value === "string") {
+    const candidate = toCandidate(parentKey, value);
+    if (candidate) acc.push(candidate);
+    return;
+  }
 
   if (Array.isArray(value)) {
-    for (const item of value) collectImageCandidates(item, depth + 1, acc);
-    return acc;
+    for (const item of value) {
+      if (typeof item === "string") {
+        const keyHint = ARRAY_URL_PARENT_KEYS.has(parentKey) ? "url" : parentKey;
+        const candidate = toCandidate(keyHint, item);
+        if (candidate) acc.push(candidate);
+      } else {
+        collectRawCandidates(item, depth + 1, acc, parentKey);
+      }
+    }
+    return;
   }
 
-  if (typeof value !== "object") return acc;
+  if (typeof value !== "object") return;
 
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+  const record = value as Record<string, unknown>;
+
+  // Gemini / Vertex 风格：{ mimeType | mime_type: "image/...", data: "<base64>" }
+  const inlineMime =
+    typeof record.mimeType === "string"
+      ? record.mimeType
+      : typeof record.mime_type === "string"
+        ? record.mime_type
+        : "";
+  if (inlineMime.toLowerCase().startsWith("image/") && typeof record.data === "string") {
+    const rawData = record.data.trim();
+    const dataUrl = parseDataUrl(rawData);
+    if (dataUrl) {
+      acc.push(dataUrl);
+    } else if (rawData.length > 64) {
+      acc.push({ kind: "base64", value: rawData, mimeType: inlineMime });
+    }
+  }
+
+  for (const [key, child] of Object.entries(record)) {
+    const lowerKey = key.toLowerCase();
+    if (SKIP_SUBTREE_KEYS.has(lowerKey)) continue;
+
     if (typeof child === "string") {
-      const candidate = toCandidate(key.toLowerCase(), child);
-      if (candidate) acc.push(candidate);
+      const candidate = toCandidate(lowerKey, child);
+      if (candidate) {
+        acc.push(candidate);
+      } else if (TEXT_CONTENT_KEYS.has(lowerKey)) {
+        collectFromTextContent(child, acc);
+      }
       continue;
     }
-    collectImageCandidates(child, depth + 1, acc);
+    collectRawCandidates(child, depth + 1, acc, lowerKey);
   }
-
-  return acc;
 }
 
 function toCandidate(key: string, raw: string): ImageCandidate | null {
@@ -191,6 +326,9 @@ function toCandidate(key: string, raw: string): ImageCandidate | null {
 
   const dataUrl = parseDataUrl(value);
   if (dataUrl) return dataUrl;
+
+  const detectedMime = detectBase64ImageMime(value);
+  if (detectedMime) return { kind: "base64", value, mimeType: detectedMime };
 
   if (B64_KEYS.has(key) && value.length > 64) return { kind: "base64", value };
   if (URL_KEYS.has(key) && /^https?:\/\//i.test(value)) return { kind: "url", value };
@@ -297,10 +435,17 @@ function extensionFor(mimeType: string): string {
   return "png";
 }
 
-function describeShape(payload: unknown): string {
-  if (!payload || typeof payload !== "object") return `响应类型 ${typeof payload}`;
-  const keys = Object.keys(payload as Record<string, unknown>);
-  return keys.length ? `顶层字段 ${keys.slice(0, 8).join("、")}` : "空对象";
+function describeShape(payload: unknown, depth = 0): string {
+  if (payload === null) return "null";
+  if (Array.isArray(payload)) {
+    if (payload.length === 0) return "[]";
+    return `[${describeShape(payload[0], depth + 1)}]`;
+  }
+  if (typeof payload !== "object") return typeof payload;
+  const entries = Object.entries(payload as Record<string, unknown>).slice(0, 6);
+  if (entries.length === 0) return "{}";
+  if (depth >= 2) return `{${entries.map(([k]) => k).join(",")}}`;
+  return `{${entries.map(([k, v]) => `${k}:${describeShape(v, depth + 1)}`).join(", ")}}`;
 }
 
 function sleep(ms: number): Promise<void> {
