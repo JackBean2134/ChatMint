@@ -1,4 +1,4 @@
-import { sanitizeOverride, type ProviderOverride } from "@/lib/ai-providers";
+import { sanitizeOverride, type ProviderOverride } from "../ai-providers.ts";
 
 /**
  * 允许客户端指定的接入点白名单。

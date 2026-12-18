@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateAiImage, ImageDownloadError } from "@/lib/server/ai-image";
+import { issueDiscardToken } from "@/lib/server/discard-token";
 import { buildGatewayUrl, pinFileToPinata } from "@/lib/server/pinata";
 import { preferB64ForEndpoint } from "@/lib/ai-providers";
 import {
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
             {
                 imageCID: imageCid,
+                discardToken: issueDiscardToken(imageCid),
                 previewUrl: buildGatewayUrl(imageCid),
                 prompt,
                 name: nftName,

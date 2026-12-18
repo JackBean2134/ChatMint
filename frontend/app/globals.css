@@ -301,3 +301,137 @@ select.input {
 .breakAll {
   word-break: break-all;
 }
+
+
+/* 链上铸造画廊（Minted 事件索引） */
+.galleryPanel {
+  margin-top: 1.5rem;
+}
+
+.galleryHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.galleryHeader h2 {
+  margin-bottom: 0.25rem;
+}
+
+.gallerySubtext {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.galleryControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.btnCompact {
+  padding: 0.42rem 0.78rem;
+  font-size: 0.82rem;
+}
+
+.emptyGallery {
+  min-height: 140px;
+}
+
+.galleryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 1rem;
+}
+
+.galleryCard {
+  background: #0d131d;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.galleryImg,
+.galleryImgPlaceholder {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background: #090e17;
+  border-bottom: 1px solid var(--border);
+}
+
+.galleryImgPlaceholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.galleryMeta {
+  padding: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.galleryTitleRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+
+.badgeFree,
+.badgePaid {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  padding: 0.18rem 0.48rem;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.badgeFree {
+  background: rgba(24, 184, 134, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(24, 184, 134, 0.4);
+}
+
+.badgePaid {
+  background: rgba(79, 140, 255, 0.16);
+  color: #7eb0ff;
+  border: 1px solid rgba(79, 140, 255, 0.4);
+}
+
+.galleryPrompt {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.galleryFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.galleryLink {
+  margin: 0;
+}

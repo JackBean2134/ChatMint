@@ -21,10 +21,12 @@ import { chatMintAbi } from "@/lib/chatmint-abi";
 import { activeChain, getContractAddress } from "@/lib/wagmi";
 import { PromptAssistant } from "@/components/PromptAssistant";
 import { ModelSettings, defaultChannel, type ChannelSettings } from "@/components/ModelSettings";
+import { MintedGallery } from "@/components/MintedGallery";
 import { CHAT_PRESETS, IMAGE_PRESETS, toOverride } from "@/lib/ai-providers";
 
 interface GeneratedAsset {
   imageCID: string;
+  discardToken?: string;
   previewUrl: string;
   prompt: string;
   name: string;
@@ -89,6 +91,7 @@ export function ChatMintWorkbench() {
   /** 图生成出来了但服务端没取回来：只展示原图，不能铸造 */
   const [previewOnlyUrl, setPreviewOnlyUrl] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>(undefined);
+  const [galleryRefreshSignal, setGalleryRefreshSignal] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
@@ -199,12 +202,17 @@ export function ChatMintWorkbench() {
     if (stage === "minted") {
       setAsset(null);
       setTxHash(undefined);
-    } else if (asset?.imageCID) {
+    } else if (asset?.imageCID && asset?.discardToken) {
       void fetch("/api/discard-artwork", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageCID: asset.imageCID }),
+        body: JSON.stringify({
+          imageCID: asset.imageCID,
+          discardToken: asset.discardToken,
+        }),
       }).catch(() => undefined);
+      setAsset(null);
+    } else if (asset?.imageCID) {
       setAsset(null);
     }
 
@@ -239,6 +247,7 @@ export function ChatMintWorkbench() {
 
       setAsset({
         imageCID: data.imageCID,
+        discardToken: data.discardToken,
         previewUrl: data.previewUrl,
         prompt: data.prompt || effectivePrompt,
         name: data.name || nftName.trim() || `ChatMint #${Date.now()}`,
@@ -380,6 +389,8 @@ export function ChatMintWorkbench() {
       await publicClient.waitForTransactionReceipt({ hash });
       await refreshChainState();
 
+      setAsset((prev) => (prev ? { ...prev, discardToken: undefined } : prev));
+      setGalleryRefreshSignal((n) => n + 1);
       setStage("minted");
       setNoticeMsg("铸造成功！NFT 已上链确认。");
     } catch (err) {
@@ -617,6 +628,12 @@ export function ChatMintWorkbench() {
           )}
         </div>
       </section>
+
+      <MintedGallery
+        contractAddress={contractAddress}
+        connectedAddress={address}
+        refreshSignal={galleryRefreshSignal}
+      />
     </main>
   );
 }
