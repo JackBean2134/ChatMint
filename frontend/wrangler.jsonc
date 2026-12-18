@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chatmint",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "AI_IMAGE_API_URL": "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+    "AI_IMAGE_MODEL": "doubao-seedream-5-5-261028",
+    "AI_CHAT_API_URL": "https://api.deepseek.com/v1/chat/completions",
+    "AI_CHAT_MODEL": "deepseek-chat",
+    "PINATA_GATEWAY_URL": "https://gateway.pinata.cloud/ipfs",
+    "NEXT_PUBLIC_CONTRACT_ADDRESS": "0xDdeb86c04E304b6aE5AACF2Da396a08FDE221e1D",
+    "NEXT_PUBLIC_CHAIN_ID": "11155111",
+    "NEXT_PUBLIC_PINATA_GATEWAY_URL": "https://gateway.pinata.cloud/ipfs"
+  }
+}

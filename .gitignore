@@ -35,3 +35,7 @@ next-env.d.ts
 # Foundry broadcast artifacts (deployment logs, not source)
 /contracts/broadcast/
 *.recovery.lock
+.open-next/
+.wrangler/
+.dev.vars
+cloudflare-env.d.ts
